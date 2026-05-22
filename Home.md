@@ -1,66 +1,65 @@
-# jamf-reports-community Wiki
+# jamf-reports-community
 
-This wiki set is the long-form companion to the [README.md](https://github.com/tonyyo11/jamf-reports-community/blob/main/README.md).
+Fleet reporting for Jamf Pro and Jamf School — a native macOS app, with an optional
+Python CLI for headless and automated use. This wiki is the full setup and operating
+guide; the [README](https://github.com/tonyyo11/jamf-reports-community) is the short
+overview.
 
-Use it when you want a full setup and operating guide instead of a quick-start.
+There are two ways to run the project. **The macOS app is the recommended path.** The
+Python CLI is the optional path for headless servers, CI and Linux environments, and
+scripted automation.
 
-## What This Tool Covers
+![Jamf Reports — Fleet Overview](images/overview.png)
 
-`jamf-reports-community` turns Jamf Pro inventory data into Excel workbooks, charts, and
-repeatable reporting workflows.
+## Pick your path
 
-It supports two primary data collection paths:
+### The macOS app — recommended
 
-- Jamf Pro CSV exports
-- `jamf-cli` live data plus cached JSON snapshots
+A native SwiftUI app (macOS 14+) that collects data, generates reports, schedules
+unattended runs, and tracks fleet health — all from a GUI, with no Python required. Read
+these pages in order:
 
-It is built and tested against Jamf Pro only. `jamf-cli` also supports Jamf Protect, but
-this project does not currently collect or validate Protect data.
+1. [Installation](01-Installation) — install the app and `jamf-cli`
+2. [App Onboarding](02-App-Onboarding) — the guided first run
+3. [Dashboards](03-App-Dashboards) — a tour of every screen
+4. [Configuration & Templates](04-Configuration-and-Templates) — `config.yaml`, custom EAs, report templates
+5. [Scheduling & Automation](05-Scheduling-and-Automation) — run modes and LaunchAgent jobs
+6. [Historical Trends](06-Historical-Trends) — snapshots and the Trends screen
 
-This project is open sourced intentionally. The goal is to give Mac admins a practical
-starting point they can extend for their own needs, including future Jamf Protect or
-Jamf Platform API work.
+### The Python CLI — optional
 
-## Suggested Reading Order
+A single-file script for headless and automated reporting. Read:
 
-- [Setup and Prerequisites](01-Setup-and-Prerequisites)
-- [Jamf Pro CSV Workflow](02-Jamf-Pro-CSV-Workflow)
-- [jamf-cli Workflow](03-jamf-cli-Workflow)
-- [Config and Scaffolding](04-Config-and-Scaffolding)
-- [Reporting Cadence and Operations](05-Reporting-Cadence-and-Operations)
-- [Historical Trends and Extensibility](06-Historical-Trends-and-Extensibility)
+1. [Installation](01-Installation) — the Requirements section
+2. [CLI Workflow](07-CLI-Workflow) — install, commands, the CSV and jamf-cli paths
 
-## Choose Your Starting Path
+### Reference for everyone
 
-Use the Jamf Pro CSV workflow when:
+- [Jamf School](08-Jamf-School) — if you manage a Jamf School tenant
+- [Diagnostics & Troubleshooting](09-Diagnostics-and-Troubleshooting)
+- [Glossary](Glossary)
 
-- You already export Advanced Search or Search Inventory data
-- You want full control over which extension attributes are present in the dataset
-- You need a familiar, admin-friendly bootstrap path
+## Try it offline
 
-Use the `jamf-cli` workflow when:
+No live Jamf tenant or credentials needed — the repo ships demo fixtures:
 
-- You want to reduce reliance on Jamf UI exports
-- You want API-driven summary sheets and cached snapshots
-- You want a quick way to build a baseline CSV with `inventory-csv`
-- You want a jamf-cli-only workbook or chart path
+```bash
+./scripts/demo.sh          # build every offline demo report
+./scripts/demo.sh html     # or just one: html | xlsx | mobile | school
+```
 
-## What jamf-reports-community Does Not Replace
+Output lands in `Generated Reports/demo/`.
 
-If you only need one-off API actions, direct inventory lookups, or broader Jamf
-automation, go straight to `jamf-cli`:
+## What jamf-reports-community does not replace
+
+For one-off API actions, direct inventory lookups, or broader Jamf automation, use
+`jamf-cli` directly:
 
 - [Jamf Concepts jamf-cli site](https://concepts.jamf.com/jamf-cli/)
 - [jamf-cli Documentation Wiki](https://github.com/Jamf-Concepts/jamf-cli/wiki)
 - [jamf-cli README](https://github.com/Jamf-Concepts/jamf-cli)
 - [jamf-cli Setup Guide](https://github.com/Jamf-Concepts/jamf-cli/wiki/Setup-Guide)
 - [jamf-cli Configuration & Profiles](https://github.com/Jamf-Concepts/jamf-cli/wiki/Configuration-&-Profiles)
-- [jamf-cli Command Reference](https://github.com/Jamf-Concepts/jamf-cli/wiki/Command-Reference)
-- [jamf-cli Common Workflows](https://github.com/Jamf-Concepts/jamf-cli/wiki/Common-Workflows)
 
 Use `jamf-reports-community` when the goal is recurring reporting, workbook generation,
 visualization, or historical snapshots.
-
-If your real objective is historical reporting, read the historical-trends page before
-you automate anything. The quality of your charts depends on how intentionally you save
-point-in-time snapshots.
