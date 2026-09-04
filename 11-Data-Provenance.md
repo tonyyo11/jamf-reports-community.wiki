@@ -14,6 +14,7 @@ Raw `jamf-cli` API snapshots where each row is a device or device-related object
 are the most detailed data: you can drill down to a specific device and see what it is.
 
 Tier 1 kinds include:
+
 - `ea-results` — one row per device's Extension Attribute result
 - `device-compliance` — one row per device's per-rule compliance failures
 - `computers` (device inventory) and `mobile-device-inventory-details`
@@ -21,6 +22,7 @@ Tier 1 kinds include:
 - `compliance-devices` — Jamf Platform API per-device control compliance
 
 Feeds these screens:
+
 - **Devices** table and detail panel
 - **Device Lookup**
 - Failure drawers in **Patch Compliance** and **OS Updates**
@@ -38,6 +40,7 @@ alone won't tell you — you need the paired `--scan-failures` collection (Tier 
 that detail.
 
 Tier 2 kinds include:
+
 - `pro report security` — FileVault, SIP, firewall, Gatekeeper percentages per the fleet
 - `patch-status` — per-title compliance percentage and version distribution
 - `update-status` — software-update plan summary and state counts
@@ -45,6 +48,7 @@ Tier 2 kinds include:
 - `policy-status` — policy configuration findings
 
 Feeds these screens:
+
 - **Security Posture** — FileVault/SIP/firewall/Gatekeeper rates and KPI counts
 - **Patch Compliance** title-level compliance percentages
 - **OS Updates** plan state and error summary
@@ -64,6 +68,7 @@ summary may omit the `collectionSources` map the morning collect recorded.
 This is not live data. It is a snapshot of the fleet state at the time of collection.
 
 Feeds these screens:
+
 - **Overview** — all KPI cards and donut charts
 - **Trends** — all timeline charts
 - **Fleet Overview** — per-profile health signals across all workspaces
@@ -71,6 +76,16 @@ Feeds these screens:
 
 Do not expect these screens to update immediately when a device changes. They reflect the
 most recent collection run, which may be hours or days old depending on your schedule.
+
+## CSV-only workspaces
+
+None of the three tiers above populate without a jamf-cli connection. A workspace running
+on a CSV export alone (no jamf-cli, or jamf-cli installed but never authenticated) only
+populates **Devices** and **Offline Outreach** — both render from CSV columns plus
+`custom_eas` / `security_agents`, not from any jamf-cli tier. Every other screen in this
+document stays empty until jamf-cli is connected and collecting. See
+[App Onboarding → Running without jamf-cli credentials](https://github.com/tonyyo11/jamf-reports-community/wiki/02-App-Onboarding) for how a CSV-only setup
+gets through onboarding in the first place.
 
 ## Summary field derivations
 
@@ -96,6 +111,7 @@ A metric that cannot be computed is shown as "—" (em-dash) and is excluded fro
 Stability index and other aggregates. It does not count as 0%.
 
 Examples:
+
 - If you have not collected `ea-results` yet, Compliance % shows "—".
 - If you have not collected `patch-status` yet, Patch % shows "—".
 - If a device has no last-check-in date, it does not count toward Stale Count.
@@ -103,13 +119,46 @@ Examples:
 This is intentional: missing data does not drag down your health scores. When you add that
 data source to your collection schedule, the metric appears and the index recalculates.
 
+## Freshness
+
+A strip above every screen reports data sources that are **failing** (two or more
+consecutive collect failures) or **stale** (past three times their tier cadence), so a
+source that stopped collecting is visible wherever you are working rather than only on the
+screen that reads it. Per-source success and failure counts are kept in the workspace's
+state files. See
+[Automation Trust](https://github.com/tonyyo11/jamf-reports-community/wiki/05b-Automation-Trust).
+
+**Patch Compliance, Security Posture, OS Updates, and Devices** each show a row of
+per-kind freshness chips — one per raw jamf-cli kind that screen reads, showing the age of
+the newest on-disk snapshot for that kind. A kind the screen expects but has never
+collected renders a distinct red "never" chip rather than silently omitting it, so a
+data source that stopped being collected is visible rather than invisible. A kind you have
+turned off via Settings' **Skip expensive collections** toggle is not "expected" and does
+not get a "never" chip.
+
+**`jamf_cli.max_cache_age_hours`** (default `168`, i.e. 7 days) governs how the Tier 3
+digest treats old cache: past this age, the daily digest reports the kind as absent
+instead of serving the old snapshot as if it were current. This only applies to the
+digest — the xlsx/HTML report sheets still render whatever cache exists, with their own
+"data as of" subtitles, because a stale-but-complete report is more useful than an empty
+one. Set the value to `0` or below to disable the age check and keep cache forever.
+
+Both the digest's age check and its "which file is newest" pick are based on the
+**timestamp encoded in the snapshot's filename**, not the file's modification time on
+disk — so a cloud-sync provider (iCloud, SharePoint) re-stamping mtimes on sync cannot
+make a fresh snapshot look old, or vice versa.
+
+A snapshot recovered from a truncated file (a "salvaged" day) is excluded from the EA
+coverage-drift comparison in Config Doctor — a partial day would otherwise be
+misread as a real coverage change.
+
 ## Collection tiers and the "Collect now" button
 
 Collection is split into three API-cost tiers. The per-device kinds (ea-results,
 patch/update device failures, device-compliance) are expensive, so the app gates them
 behind collection-tier prompts.
 
-See [Scheduling & Automation](05-Scheduling-and-Automation) for the full collection
+See [Scheduling & Automation](https://github.com/tonyyo11/jamf-reports-community/wiki/05-Scheduling-and-Automation) for the full collection
 mechanics and presets.
 
 The **Collect now** button in the app (visible in **Data Sources**) runs a full, forced
@@ -131,8 +180,13 @@ screen. These include:
 This is intentional. The app focuses on device posture and compliance; detailed policy
 audit trails and app inventories are report outputs, not interactive screens.
 
-## Cross-reference: Historical Trends
+## Cross-reference: Historical Trends and period reports
 
 The **Trends** screen reads `summary.json` snapshots. See
-[Historical Trends](06-Historical-Trends) for details on how these files are managed and
+[Historical Trends](https://github.com/tonyyo11/jamf-reports-community/wiki/06-Historical-Trends) for details on how these files are managed and
 how the trend timeline is built from them.
+
+A [period report](https://github.com/tonyyo11/jamf-reports-community/wiki/06c-Period-Reports)
+reads the same Tier 3 summaries between two dates, plus your collected `ea-results`, and
+prints the real snapshot date beside every figure — so a start date the fleet has no
+snapshot for is stated rather than assumed.

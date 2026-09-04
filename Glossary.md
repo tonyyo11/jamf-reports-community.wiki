@@ -219,10 +219,13 @@ Edge"). Each title has versions; the latest version is what compliance
 percentages measure against.
 
 ### Platform API
-Jamf's newer REST/JSON API spanning Pro, Protect, and other surfaces.
-Different from the Pro API; uses Platform Gateway authentication
-(`auth-method = platform` in jamf-cli profiles) instead of per-tenant
-OAuth2. *see also: Pro API, Classic API.*
+Jamf's newer REST/JSON API spanning Pro, Protect, and other surfaces. Different
+from the Pro API; uses Platform Gateway authentication (`auth-method = platform`
+in jamf-cli profiles) instead of per-tenant OAuth2, at
+`https://{region}.api.jamfcloud.com`. Four JamfReports data sources are served
+only by this API — compliance devices, compliance rules, DDM status and
+blueprint status — and are skipped on a profile that authenticates any other
+way. *see also: Pro API, Classic API, Refused by policy.*
 
 ### Policy
 A Jamf Pro automated workflow that runs on devices (install a package, run
@@ -264,9 +267,7 @@ metadata fields on a device record).
 expression (e.g. "FileVault Status = Encrypted AND OS Version >= 15"). New
 devices that match the criteria join automatically. **Static groups** are
 manual lists of devices. JamfReports surfaces smart-group membership in
-several dashboards. Smart-group apply actions depend on jamf-cli's
-`pro sg` namespace and are available only when the installed jamf-cli
-provides it.
+several dashboards.
 
 ---
 
@@ -297,18 +298,42 @@ slug. Lives in jamf-cli's own keychain entry. JamfReports' "profile" maps
 jamf-cli's subcommand groups: `pro` (Jamf Pro), `protect` (Jamf Protect),
 `school` (Jamf School), `classic` (legacy classic-API endpoints).
 JamfReports' `CoreDashboard` consumes `pro` and `protect`;
-`SchoolDashboard` consumes `school`.
+`SchoolDashboard` consumes `school` (both are internal engine modules, not sidebar
+screens).
+
+### Refused by policy
+jamf-cli exit code 8 (v1.28.0+): the command was invoked correctly but is
+outside what the profile's API publishes — a Jamf Pro or Classic command on a
+Platform gateway profile, or a Platform-only command on an instance profile.
+The remedy is a different profile, never a retry, so JamfReports keeps the
+source visible in the health strip but never re-collects it automatically.
+`jamf-cli commands -o json` lists the refusals for the binary in hand.
 
 ---
 
 ## jamf-reports-community
 
+### AI Fleet Insight
+The Overview card that turns the current daily-summary digest into a plain-language
+headline and severity-tagged findings using Apple's on-device Foundation Model. Opt-in,
+off by default, and hidden entirely below macOS 27 — one of three AI Insights surfaces
+alongside the Run History failure explainer and the report executive-summary narrative.
+
+### Claim
+A short lease a run publishes to a shared workspace
+(`automation/.workspace-claim.json`) naming the host, the operation and an
+expiry, so another Mac can see one is already working. **Advisory, not a lock**
+— sync is eventual, so two machines starting seconds apart can both proceed;
+nothing is corrupted when they do. An expired claim is taken over, which is what
+stops a Mac that slept mid-run wedging the folder. *see also: Shared workspace,
+Stand-down.*
+
 ### Collection tier
 One of three per-report cadence tiers — **Refresh**, **Inventory**, and
-**Scan** — modeled by `CollectionTier`. Each report is assigned a tier,
-and the tier sets how often it is re-fetched. On-prem / Cloud / Custom
-presets (Settings → Performance) pick the per-tier cadences. *see also:
-Refresh tier, Inventory tier, Scan tier.*
+**Scan** — modeled by `CollectionTier`. Each report is assigned a tier, and the tier
+sets how often it is re-fetched: Refresh every 12 hours, Inventory every 2 days, Scan
+every 7 days. These are fixed cloud cadences — the On-prem/Cloud/Custom preset picker was
+removed in 2.3.0. *see also: Refresh tier, Inventory tier, Scan tier.*
 
 ### Custom EA
 A `custom_eas:` config entry that drives a dedicated sheet in generated
@@ -321,6 +346,33 @@ Operations, Fleet, Automation, Configuration, and System. Each non-core
 screen is toggleable in Settings → Sidebar Visibility; the core screens
 (Overview, Devices, Data Sources, Settings) cannot be hidden.
 
+### Days-to-50 / Days-to-90
+For a patch title, the number of days from its release date to the first day its
+adoption was actually observed crossing 50% / 90% in the fleet's `patch-status` history.
+Nil, never estimated, when the recorded series never crossed the threshold or started
+above it already. *see also: Patch velocity.*
+
+### Dead-man switch
+The automation-health check that treats a missing scheduled run as the signal, not just
+a failed one. A schedule that should have fired (past its expected time plus a 60-minute
+grace window) with no recorded run is flagged overdue; a schedule that ran but reported
+failure is flagged failing. Surfaces on the Overview banner and the Automation screen's
+Automation Health section.
+
+### Freshness chip
+A per-kind indicator (Patch Compliance, Security Posture, OS Updates, Devices) showing
+the age of the newest on-disk snapshot for a raw jamf-cli kind that screen reads. A kind
+the screen expects but has never collected shows a distinct red "never" chip rather than
+silently vanishing.
+
+### Health strip
+The banner above every screen reporting data sources that are **failing** (two or
+more consecutive collect failures) or **stale** (past three times their tier
+cadence), plus any overdue or failing schedule. Offers **Collect now** for the
+tiers behind, and re-evaluates after any manual refresh. The twin of the
+dead-man switch: that asks whether the schedule fired, this asks whether the data
+landed. *see also: Dead-man switch, Freshness chip.*
+
 ### Inventory tier
 The mid-cost collection tier — device lists, configuration profiles,
 apps, and EA coverage. Pageable bulk queries; tens of seconds per run.
@@ -331,6 +383,37 @@ A macOS user-scoped scheduled job at
 `~/Library/LaunchAgents/com.github.tonyyo11.jamf-reports-community.*.plist`.
 JamfReports manages these via `LaunchAgentService` / `LaunchAgentWriter`.
 Never installs system-wide LaunchDaemons or requests `sudo`.
+
+### Metric alert
+An opt-in `alerts:` config rule that compares a daily-summary metric (e.g. `patch_pct`,
+`stale_count`) against a threshold using `below`, `above`, or `drops_more_than`, and
+posts a webhook card the first time it trips in a day. A malformed rule is dropped and
+flagged in Config Doctor rather than breaking the config.
+
+### Multi-baseline (compliance)
+Support for charting more than one mSCP/STIG `compliance.baselines` entry
+independently — one compliance-band series per baseline, never summed across
+frameworks. The Trends screen shows a baseline picker only when more than one baseline
+is configured. *see also: mSCP, Compliance Band.*
+
+### Notify detail
+The `notify.detail` config setting (`full` | `minimal`) controlling how much a webhook
+card reveals. `full` (default) includes metric names/values, error text, and schedule
+names; `minimal` reduces every card to event facts — counts and statuses only — for
+headless or high-security deployments.
+
+### Patch velocity
+Per-title patch-adoption speed, built from every dated `patch-status` snapshot on disk:
+an adoption-over-time series, days-behind-latest, and the observed days-to-50/90-percent
+crossings. *see also: Days-to-50 / Days-to-90.*
+
+### Period report
+A workbook covering a window rather than a moment: a start figure, an end figure
+and the change for each selected metric, generated from the Generated screen.
+Windows are rolling (4/12/26/52 weeks) or calendar (last full month, last full
+quarter, custom dates). Every figure carries the date the snapshot actually came
+from, percentage changes are in percentage points, and extension attributes are
+opt-in. *see also: summary.json, TrendStore.*
 
 ### Profile (workspace profile)
 A logical tenant within JamfReports. Each profile gets its own
@@ -350,13 +433,17 @@ scheduled run collects this tier only. *see also: Collection tier.*
 
 ### ReportEngine
 The native Swift engine that generates XLSX, HTML, and PDF reports from
-cached jamf-cli JSON. Replaces the Python CLI's role inside the GUI app.
-The Python CLI still exists for headless and non-Mac use.
+cached jamf-cli JSON.
 
 ### Risk Score
 A per-device multi-factor weighted score producing a Critical / High /
 Medium / Low / Clean band. Factors configurable in Config → Scoring. *see
 also: Security Score, Stability Index, Compliance Band.*
+
+### Salvaged
+A snapshot recovered from a truncated jamf-cli JSON file by keeping only its last
+complete top-level array element. A salvaged day is excluded from EA coverage-drift
+comparisons in Config Doctor so a partial day is never misread as a real coverage change.
 
 ### Security Score
 A fleet-level 0–100 weighted score across FileVault, SIP, Firewall,
@@ -364,6 +451,20 @@ CrowdStrike (or equivalent EDR), mSCP, XProtect, CVE, Secure Boot. Missing
 metrics drop from the denominator and the result is renormalized.
 Configurable in Config → Scoring. *see also: Risk Score, Stability
 Index.*
+
+### Shared workspace
+A workspace folder several Macs point at, so they build one pooled history
+instead of a private copy each. Chosen per Mac in Settings → Workspace location;
+what the machines must agree on lives in the workspace's own `shared_workspace:`
+config. Coordination turns itself on when the folder is synced. Everyone with
+folder access can read the raw device data it holds — that decision is the
+operator's, not the app's. *see also: Claim, Stand-down, Workspace.*
+
+### Snapshot manifest
+The sibling `manifest.json` SHA-256 file written next to each collected snapshot when
+`jamf_cli.require_manifest: true`, used to detect tampering between collect and
+generate. Verification states are `verified`, `mismatch`, `omitted`, `corrupt`, and
+`absent`.
 
 ### Stability Index
 A management-level health score derived from compliance, patch posture,
@@ -375,6 +476,14 @@ A device that hasn't checked in (reconned) within the configured stale
 threshold (`thresholds.stale_device_days` in `config.yaml`, default 30).
 Outreach dashboard tiers further bucket into Recent (0–30d) / Offline
 (31–90d) / Inactive (91–180d) / Dormant (180d+). *see also: recon.*
+
+### Stand-down
+A scheduled collect declining to run because another Mac collected the same
+shared workspace inside `shared_workspace.min_collect_interval_hours`. The run
+log names which machine and when, and the run is recorded as partial — it does
+not update Trends, send a success notification, or evaluate metric alerts,
+because nothing new landed. Pressing Refresh in the app always collects
+regardless. *see also: Claim, Shared workspace.*
 
 ### summary.json
 A per-day snapshot file under `~/Jamf-Reports/<profile>/snapshots/computers/summaries/`
@@ -459,7 +568,7 @@ compliance UI.
 
 ## See also
 
-- [App Onboarding](02-App-Onboarding) — the guided first run.
-- [Dashboards](03-App-Dashboards) — every screen in the app.
+- [App Onboarding](https://github.com/tonyyo11/jamf-reports-community/wiki/02-App-Onboarding) — the guided first run.
+- [Dashboards](https://github.com/tonyyo11/jamf-reports-community/wiki/03-App-Dashboards) — every screen in the app.
 - `docs/architecture/` in the repository — design decisions and the
   threat model.

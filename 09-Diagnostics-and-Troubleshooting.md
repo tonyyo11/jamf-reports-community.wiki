@@ -2,24 +2,113 @@
 
 Most likely failure modes, what they mean, and the recovery path. Walk this list before
 opening an issue. The app's **Run History** screen streams full `jamf-cli` output for any
-run — copy that into an issue if a failure is not listed here.
+run the app itself scheduled or ran — a schedule built in the Automation screen, or a
+manual Collect/Generate from the GUI. A run you triggered yourself through the
+`jamf-reports` CLI (your own cron/launchd job, or an interactive terminal run) does not
+appear there; use `log stream` (below) for those. Copy whichever output applies into an
+issue if a failure is not listed here.
 
 ## Diagnostic bundle
 
-To share diagnostics safely, build a redacted bundle:
-
-```bash
-python3 jamf-reports-community.py diagnostic-bundle
-```
+To share diagnostics safely, build a redacted bundle from the app:
+**Settings → Diagnostics → Generate diagnostic bundle now**.
 
 It collects recent logs, the last few `summary.json` snapshots, `config.yaml`, a
-workspace tree listing, and version metadata into a zip on the Desktop. Credentials are
-always redacted; PII (hostnames, serials, emails, device names) is redacted by default
-with stable hash placeholders. `--keep-*` flags preserve specific categories;
-`--no-redact` disables redaction for local debugging only — never share that zip.
+workspace tree listing, and version metadata into a zip under the workspace's
+`diagnostics/` folder, and reveals it in Finder. Credentials are always redacted; PII
+(hostnames, serials, emails, device names) is redacted by default with stable hash
+placeholders.
 
-In the app, **Settings → Diagnostics → Copy Diagnostic Command** copies this command to
-the clipboard and opens Terminal.
+The headless equivalent is `jamf-reports diagnostic-bundle --profile <profile>` (see
+[Command Line](https://github.com/tonyyo11/jamf-reports-community/wiki/07-Command-Line)) — same redaction, no GUI required.
+
+## Logging
+
+Every action logs through the unified `os.Logger` under subsystem
+`com.github.tonyyo11.jamf-reports-community`, split across eight categories — `cli`,
+`collect`, `report`, `auth`, `schedule`, `webhook`, `platform`, `ui` — so you can filter
+to the area you care about in Console.app or the in-app viewer.
+
+**Settings → Diagnostics → Logging** controls verbosity and shows recent entries:
+
+- **Persist verbose logs** — keeps `debug`/`info` entries in the local log store (off by
+  default; the OS otherwise persists only `notice` and above). Interpolated values stay
+  redacted as `<private>`.
+- **Reveal private values in logs** — writes serials, hostnames, and usernames in full to
+  the **local** store on this Mac. Off by default and warned; leave it off on managed or
+  government Macs.
+- **Log viewer** — a snapshot of this session's entries, filterable by minimum level, time
+  window, and free-text search. **Export** writes a redacted copy regardless of the reveal
+  toggle.
+- **Reveal MDM profile** — reveals the bundled `JamfReports-Debug-Logging.mobileconfig`
+  (persist-verbose only; never `Enable-Private-Data`) for org-wide deployment via Jamf.
+
+Toggle changes take effect at the **next launch** — quit and reopen the app. To watch logs
+live in Terminal:
+
+```bash
+log stream --predicate 'subsystem == "com.github.tonyyo11.jamf-reports-community"' --level debug
+```
+
+Or open Console.app and filter on the subsystem.
+
+## Surfaced errors
+
+Operation failures (collect, refresh, generate, backup) and `jamf-cli` exit codes are
+translated into a plain-language cause and remediation rather than a raw error string — for
+example, a `401` surfaces as "authentication failed (401) — re-authenticate this profile
+from Data Sources." Dashboards that read a snapshot which exists but cannot be parsed show a
+distinct **error state with a Retry**, separate from the normal "no data collected yet"
+empty state.
+
+## Config Doctor
+
+The Health Audit screen runs the **Config Doctor** — checks that surface
+misconfiguration and data-quality issues that would otherwise fail silently.
+
+**Alerts.** When `alerts:` is present in `config.yaml`:
+
+- A malformed rule (unknown metric, unknown comparison, or a missing/non-finite/negative
+  threshold) shows as an error naming the rule; the rule is dropped from evaluation rather
+  than breaking the whole config.
+- `alerts.enabled: true` with no usable webhook (`notify.enabled: true` and an `https://`
+  `notify.url`) shows a warning — alerts are configured but cannot be delivered.
+
+**Data accuracy.** A family of checks that runs whenever the relevant inputs are present:
+
+- **EA parse health** — flags a custom EA column whose values parse below 90% against its
+  configured type, and shows the most common unparseable value shape (letters and digits
+  masked, never the real value).
+- **CSV/device-count reconciliation** — compares device counts across the CSV export, the
+  cached `computers` snapshot, and `ea-results`, and warns when two sources disagree by
+  more than 10%.
+- **EA coverage drift** — compares each EA's device-coverage percentage between the two
+  newest `ea-results` snapshot days and warns when one drops more than 15 points. When
+  fewer than two comparable days have been collected, the doctor reports "EA coverage
+  drift unavailable" rather than a false "stable" result.
+
+**Workspace and storage.** Where the workspace lives, whether it is reachable and
+writable, which layout is in effect (reports published to a shared folder, or the whole
+workspace shared), and — on a shared workspace — which other Macs write there, when each
+last collected, whether their clocks and app versions agree, and any leftover claim or
+sync-conflict file.
+
+**Workspace continuity.** Two suggestions for a workspace that is fine but not the one you
+expected:
+
+- **More history for this profile exists in another folder** — naming the folder and how
+  many daily summaries are in each. Moving the workspace does not move existing data, so
+  everything looks empty because it is; the old history is still there, just not being
+  read.
+- **Settings here are defaults** — this workspace is new, so column mappings, custom
+  extension attributes and thresholds are scaffold defaults rather than anything you set
+  previously.
+
+Both are suggestions rather than failures, and both stay quiet once the workspace has
+history. Only failures reach a scheduled run's log, so neither can turn a healthy run red.
+
+The same checks run headlessly as `jamf-reports check` (and `check --json` for a CI gate)
+— see [Command Line](https://github.com/tonyyo11/jamf-reports-community/wiki/07-Command-Line).
 
 ## Common failure modes
 
@@ -32,7 +121,8 @@ brew install Jamf-Concepts/tap/jamf-cli
 which jamf-cli
 ```
 
-The CLI falls back to CSV-only mode when jamf-cli is absent; the app shows a notice.
+The app falls back to CSV-only / cached-snapshot mode when jamf-cli is absent and shows a
+notice.
 
 **`401 Unauthorized` / token expired.** The OAuth token jamf-cli stored has expired or
 been revoked. Re-authenticate:
@@ -51,27 +141,35 @@ accumulate. Check usage and lower `output.keep_latest_runs` in `config.yaml`:
 du -sh ~/Jamf-Reports/<profile>/*
 ```
 
+**The health strip says a data source is failing or behind.** The strip across the top of
+every screen reports a source that failed two or more consecutive collects, or whose last
+success is past three times its tier cadence. Press **Collect now** to re-collect just the
+tiers behind it, and read the run log in Run History for jamf-cli's own message — a
+non-zero exit is reported with its cause, not as a bare number. Sources whose last failure
+was a usage/credentials error (exit 2) or a policy refusal (exit 8) stay listed but are
+never retried automatically, because they fail identically every time. See
+[Automation Trust](https://github.com/tonyyo11/jamf-reports-community/wiki/05b-Automation-Trust).
+
+**A run says `[partial]`.** The run completed but did not refresh everything: at least one
+source served cached data, the run stood down for another Mac on a shared workspace, or
+the day's summary could not be written. The line names which.
+
 **`[skip]` lines in run output.** A sub-step skipped because the cached data it needed
 was stale or absent. Normal in the first day after enabling schedules. If `[skip]` lines
 persist, force a collection — in the app, "Run now" on a `jamf-cli-full` schedule.
 
 **Health Audit shows red EAs.** A Custom EA's `column:` value does not match the name
 `jamf-cli` returns (renamed in Jamf Pro, trailing whitespace, or deleted). Fix the
-`column:` value in the Config screen's Custom EAs tab, or re-run `scaffold`.
+`column:` value in the Config screen's Custom EAs tab, or re-scaffold from the Config
+screen.
 
 **Data Sources shows zero devices.** Cached JSON exists but the active profile points at
 a different `data_dir`, or the profile was switched without a refresh. Confirm the
 sidebar profile chip, check `jamf_cli.data_dir` in `config.yaml`, and regenerate.
 
-**`Column not found: "..."` (CLI).** A column name in `config.yaml` does not match the
-CSV. Run `python3 jamf-reports-community.py check --csv "export.csv"` for a list of
-mismatches and suggestions.
-
-**`ModuleNotFoundError` (CLI).** Install the dependencies:
-`pip install xlsxwriter pandas pyyaml`.
-
-**Charts missing from the workbook.** `matplotlib` is not installed: `pip install
-matplotlib`, then regenerate.
+**Column not found / empty CSV-sourced sheets.** A column name in `config.yaml` does not
+match the CSV. Open the Config screen, re-scaffold against your CSV export, and confirm
+each mapping resolves to the right header.
 
 **Notarization warning on first launch.** A local build is ad-hoc signed, not
 Developer-ID notarized. Right-click the app in Finder, choose Open, and confirm — macOS
@@ -79,7 +177,7 @@ remembers the choice.
 
 ## jamf-cli exit codes
 
-`jamf-cli` returns a typed exit code; the app and CLI react accordingly:
+`jamf-cli` returns a typed exit code; the app reacts accordingly:
 
 | Code | Meaning | Handling |
 |---|---|---|
@@ -90,9 +188,17 @@ remembers the choice.
 | 4 | Not found (HTTP 404) | Warn; use cached data |
 | 5 | Permission denied (HTTP 403) | Warn; use cached data |
 | 6 | Rate limited (HTTP 429) | Warn; use cached data |
+| 7 | Partial failure (jamf-cli v1.19+) | Some sub-operations failed but the successful subset's JSON is saved, with a warning |
+| 8 | Refused by policy (jamf-cli v1.28+) | The command is outside what this profile's API publishes — warn, keep the source visible, never retry automatically |
 
 Only an unauthorized result (3) aborts a run. Everything else falls back to the most
 recent cached snapshot.
+
+Exit 8 means the command was correct but this profile cannot serve it: a Jamf Pro or
+Classic command on a Platform gateway profile, or a Platform-only command on an instance
+profile. The remedy is a different profile, not another attempt, so the automatic
+re-collect leaves that source alone. `jamf-cli commands -o json` lists what the binary in
+hand refuses.
 
 ## Report integrity envelope
 
@@ -105,3 +211,14 @@ was not altered after generation.
   footer; the footer documents how to recompute and check the digest.
 
 In the app, the fingerprint appears in the Reports screen's "report ready" notice.
+
+**Cached snapshots.** Separately, when `jamf_cli.require_manifest: true`, each raw
+jamf-cli JSON snapshot the app collects gets a sibling SHA-256 `manifest.json` in its kind
+folder. Health Audit's snapshot verification reports one of five states per snapshot:
+`verified` (hash matches), `mismatch` (hash does not match — the likely-tampered case),
+`omitted` (the manifest exists but does not list this file — a partial collect),
+`corrupt` (the manifest itself is unparseable), or `absent` (no manifest exists — legacy
+snapshots, or the file was collected before `require_manifest` was turned on). A manifest
+write failure does not fail the collect — it appears as a `[warn]` line in Run History
+naming the affected kind, and that snapshot subsequently verifies as unverified rather
+than `verified`.
