@@ -222,13 +222,60 @@ see — each with what to do about it.
 
 ## Configuration Integrity
 
+**A shared `config.yaml` can be edited by any Mac that can write the folder, so each Mac
+pins what matters.** On a shared workspace (a sync-provider or `/Volumes` folder, or
+`shared_workspace.enabled: true`), every Mac reads the same `config.yaml`, and several things in
+it decide where data goes or what runs: the report, archive, data and chart-history folders with
+`output.allow_absolute_paths`, the retention switch, `retention.mode` (archive or delete) and
+`retention.archive_dir`, the `protect.profile` this Mac collects from, the `notify.detail` level,
+and the `notify.url` webhook. Each Mac records the values it was set up with in its own
+Application Support folder (for the webhook only the host and port and a SHA-256 of the URL,
+never the URL) and compares them with `config.yaml` at the start of every collect and report.
+If a value changed, a scheduled run, the background item, an automatic collect in the app or the
+`jamf-reports` command on that Mac keeps to a safe value for that key: reports go to the
+`Generated Reports` folder in the workspace, a changed data or chart-history folder reads as its
+default, retention archives and never deletes, a changed Protect profile skips Protect, a changed
+detail level sends `minimal`, and a changed webhook sends nothing. The run log gets one
+`[warn] shared config changed <key>` line per key, and the run still counts as successful. A
+collect or report you start yourself in the app keeps reading `config.yaml` as typed, and Config
+Doctor carries the warning. Setting `shared_workspace.enabled: false` in the shared file does not
+turn pinning off on a Mac that already pinned, and that setting is itself pinned.
+
+The first time a Mac sees a shared workspace it pins what the file holds, but an absolute folder
+outside the workspace and `retention.mode: delete` already in the file count as unconfirmed:
+background runs use the safe values for them until you confirm once. The webhook, the Protect
+profile and the other keys are trusted at first sight. If the Mac's own pin cannot be read, every
+key reads as changed until you confirm.
+
+While anything waits for a confirmation, an amber strip above every screen says "Shared config
+needs confirming on this Mac" and its Review button opens Config Doctor, so reports landing in
+`Generated Reports` instead of your own folder are not a silent surprise. Onboarding and
+`jamf-reports scaffold --out` confirm the keys the file they write sets on that Mac (the report
+and data folders), and nothing else. If the app gains a pinned key in an update, a Mac that
+pinned before the update pins the new key the first time it sees it.
+
+To accept a change, open Audit, then the Config tab (Config Doctor), read the "Shared config
+changed since this Mac pinned it" row, which lists each key with its pinned and current value,
+and click Confirm. Confirm re-pins only the values shown, and only while the file still holds
+them. Saving the output folders in the Config screen, or the notification settings, on that Mac
+also confirms a key, but only one that save actually changed. A local workspace is never pinned.
+
 **`config.yaml` retention settings are honored when synced.** The `retention.mode` setting
 (archive or delete) and `retention.snapshot_keep_days` are read from `config.yaml` at
-collect time, not stored in the app. If a synced config is modified to `mode: delete` and
-`snapshot_keep_days: 1`, a snapshot collection will purge older raw data before you notice.
-Note that `retention.enabled` is **off by default** — raw `jamf-cli-data/` snapshots are
-kept indefinitely until an admin opts in, so this risk only applies to workspaces that
-have already turned retention on.
+collect time, not stored in the app. A shared workspace pins `retention.enabled` and
+`retention.mode` per Mac (above), so a peer's change to `delete` archives on a Mac that has not
+confirmed it; on a local workspace the file is the only authority. `retention.enabled` is
+**off by default** — raw `jamf-cli-data/` snapshots are kept indefinitely until an admin opts
+in, so this risk only applies to workspaces that have already turned retention on.
+
+**A peer who can write the shared `config.yaml` steers every Mac.** On a shared workspace
+each Mac reads the same file, so whoever can write the folder, or the sync account behind
+it, can change the output and archive folders (with `output.allow_absolute_paths`), the
+retention mode, and the webhook in `notify.url` for all of them. The app refuses system
+and credentials folders as output folders, but a folder it allows is used. Limit write
+access to the shared folder to the reporting team, and review changes to `config.yaml`
+the way you would review any file that holds a webhook URL. If this matters in your
+environment, prefer the publish layout above, where `config.yaml` stays local.
 
 **`jamf_cli.require_manifest` hardens against tampered snapshots.** When set to `true`,
 each collected raw snapshot gets a sibling SHA-256 `manifest.json`, and every report-
@@ -262,11 +309,12 @@ tail -f ~/Jamf-Reports/<profile>/automation/logs/*.log | nc -q1 siem.example.com
 ```
 
 Logs include timestamps, profile name, command, exit status, and error details — but NOT
-credential/secret material (always redacted).
+credential/secret material. As of this version credentials are masked in the log file itself
+when each line is written, not only when Run History displays it.
 
 ## Diagnostic Bundle Redaction Scope
 
-**`diagnostic-bundle` and run history log export redact credentials and most PII, but not bare IP addresses.**
+**`diagnostic-bundle` and run history log export redact credentials, most PII and IPv4 addresses.**
 
 The diagnostic bundle includes:
 
@@ -274,24 +322,36 @@ The diagnostic bundle includes:
   descriptions replaced with placeholders)
 - Recent logs (secrets, webhook URLs, the Jamf server address and the profile's tenant and
   environment IDs removed)
-- Snapshots (PII redacted with stable hash placeholders: `device-<8hex>`, `serial-<8hex>`)
-- Workspace tree listing (paths visible, but no data)
+- Recent daily summaries (`summary_<date>.json`), with PII redacted by stable hash
+  placeholders such as `device-<8hex>` and `serial-<8hex>`
+- A workspace tree listing (paths visible, but no data)
+- Version details for the app, macOS and `jamf-cli`, and the output of `jamf-cli doctor`
+  with the server hostname removed
+
+It does not include the raw `jamf-cli-data/` snapshots.
+
+The zip is written to `~/Library/Logs/JamfReports/diagnostics/<profile>/` (folders mode 0700),
+on this Mac and outside the workspace, so a bundle is never synced to the Macs that share a
+team folder. A workspace folder that is a symbolic link (`automation`, `summaries`) is skipped
+and named in the bundle's manifest.
 
 Run History's **Copy log** and **Export log…**, and the export in Settings › Logging, apply
 the same redaction before the text reaches the clipboard or a file: secrets, webhook URLs
 (Slack, Teams, Teams Workflows, Power Automate), the Jamf server address and the profile's
 tenant and environment IDs are removed. The log on screen is not changed.
 
-**Exception:** if your Jamf Pro instance is addressed by IP (e.g., `https://192.168.1.10/`) 
-instead of a hostname, those IPs remain in the bundle and exports. Server URLs are NOT redacted
-by the IP-redaction heuristic (which matches only hostnames with alphabetic TLDs).
+**IP addresses:** IPv4 addresses are redacted wherever they appear in the text, and so are
+the values of the last-reported-IP fields (`lastIpAddress`, `lastReportedIp`). That
+covers a Jamf Pro instance addressed by IP (e.g., `https://192.168.1.10/`). The IP rule
+matches IPv4 addresses only. Hostnames in URLs are redacted, but other infrastructure
+details, such as the paths in the workspace tree listing, stay visible.
 
-**Before sharing a bundle or log export**, review it and redact IP addresses or other
-infrastructure details if your security policy requires it:
+**Before sharing a bundle or log export**, review it and redact other infrastructure
+details if your security policy requires it:
 
 ```bash
 # Inspect the bundle contents
-unzip -l ~/Jamf-Reports/<profile>/diagnostics/jamf-reports-diagnostic-*.zip
+unzip -l ~/Library/Logs/JamfReports/diagnostics/<profile>/jamf-reports-diagnostic-*.zip
 ```
 
 ## Generated Report Handling
@@ -370,13 +430,14 @@ only aggregate metrics, statuses, and operational names** (profile, schedule lab
 status, counts). It requires `notify.url` to be `https://`; an `http://` URL is treated as
 not usable and no send is attempted.
 
-**Scope note — the overdue digest is fleet-wide.** The dead-man switch cannot be scoped
-to one profile, because the profile whose agent is dead is precisely the one that isn't
-running. A headless scheduled run therefore evaluates *every* schedule on the machine and
-posts the digest to the first profile that has a usable webhook. On a Mac with more than
-one profile, that card names the other profiles' slugs (and, in `full` detail, their
-schedule names). Excluded profiles are omitted. If your profiles map to different
-audiences, use `notify.detail: minimal`, which sends only a count.
+**Scope note — the overdue digest is routed per profile.** One headless tick evaluates
+*every* schedule on the machine and sends each profile's overdue schedules to that profile's
+own `notify:` webhook. A fleet-wide schedule (managed automation for all profiles) goes to
+every configured webhook. A profile with no usable webhook gets a warning in the run log and
+its schedules are never posted to another profile's channel. Profiles that share one webhook
+URL get a single card; if those profiles map to different audiences, set `notify.detail:
+minimal` on any of them and the shared card carries only counts. Excluded profiles are
+omitted. Each workspace sends at most one digest a day.
 
 - **`notify.detail: minimal`** reduces every card to event facts only — counts and
   statuses ("2 alert rules tripped", "1 schedule overdue") with no metric values, no

@@ -14,8 +14,9 @@ To share diagnostics safely, build a redacted bundle from the app:
 **Settings → Diagnostics → Generate diagnostic bundle now**.
 
 It collects recent logs, the last few `summary.json` snapshots, `config.yaml`, a
-workspace tree listing, and version metadata into a zip under the workspace's
-`diagnostics/` folder, and reveals it in Finder. Credentials are always redacted; PII
+workspace tree listing, and version metadata into a zip under
+`~/Library/Logs/JamfReports/diagnostics/<profile>/` (on this Mac only, never in the
+workspace, which may be a shared folder), and reveals it in Finder. Credentials are always redacted; PII
 (hostnames, serials, emails, device names) is redacted by default with stable hash
 placeholders.
 
@@ -133,14 +134,17 @@ notice.
 
 **`401 Unauthorized` / token expired.** The OAuth token jamf-cli stored has
 expired or been revoked. Re-authenticate from **Data Sources → Connection
-health → Update credentials…**, or in Terminal:
+health → Update credentials…**, or in Terminal, naming the profile (without
+`--profile-name` jamf-cli creates a profile called `default` rather than renewing yours):
 
 ```bash
-jamf-cli pro setup --url https://your-instance.jamfcloud.com
+jamf-cli pro setup --url https://your-instance.jamfcloud.com --profile-name <your profile>
 ```
 
 For a Jamf Platform API profile, use **Update credentials…**, which also checks
-the environment or tenant ID. A Jamf Account integration is valid for six
+the environment or tenant ID, or run `jamf-cli platform setup --profile-name <your profile>`.
+A profile on the retired `apigw.jamf.com` host is refused by jamf-cli before any request;
+re-run setup with your `us`, `eu` or `apac` `api.jamfcloud.com` host. A Jamf Account integration is valid for six
 months; an expired one needs a replacement in Jamf Account first.
 
 **Profile name rejected.** The app uses any name jamf-cli accepts (spaces, dots, accented
